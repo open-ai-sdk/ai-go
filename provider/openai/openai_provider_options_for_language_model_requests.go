@@ -79,6 +79,11 @@ type ProviderOptions struct {
 	// This controls local stream normalization, not the request wire body.
 	EmitReasoningEvents bool `json:"emitReasoningEvents"`
 
+	// DeepSeekReasoningReplay encodes assistant reasoning parts as plain
+	// reasoning_text input for DeepSeek Responses tool continuations. Enable
+	// only for DeepSeek, with reasoning obtained from that provider.
+	DeepSeekReasoningReplay bool `json:"deepSeekReasoningReplay"`
+
 	// AllowMissingTerminalEvent restores legacy delta-only stream EOF behavior.
 	// By default, EOF without a terminal Responses event is a typed error.
 	AllowMissingTerminalEvent bool `json:"allowMissingTerminalEvent"`

@@ -66,6 +66,15 @@ content, when `max_output_tokens` is exhausted during reasoning. In that case
 inspect `response.FinishReason`, usage, and `native.IncompleteDetails`; increase
 the output budget or reduce reasoning effort when visible output is required.
 
+### DeepSeek reasoning replay
+
+DeepSeek Responses is stateless. To continue a thinking-mode tool turn, read
+`openai.DeepSeekReasoningParts` from the finish event, place those parts before
+the matching tool calls in assistant history, and set
+`openai.ProviderOptions.DeepSeekReasoningReplay` on the DeepSeek request.
+Keep these parts private: do not display or log them, and do not include them
+in a fallback request to another provider. OpenAI requests leave this option off.
+
 ## Tools, tool choice, and web search
 
 `llm.Request.ToolChoice` reaches the Responses request body: `auto`, `none`,
