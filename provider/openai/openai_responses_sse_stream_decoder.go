@@ -21,12 +21,13 @@ type responsesChunk struct {
 	RawResponse json.RawMessage `json:"-"`
 	RawEvent    json.RawMessage `json:"-"`
 
-	// response.created / response.completed
+	// response.created and terminal events
 	Response *struct {
-		ID     string `json:"id"`
-		Model  string `json:"model"`
-		Status string `json:"status"`
-		Error  *struct {
+		ID                string                     `json:"id"`
+		Model             string                     `json:"model"`
+		Status            string                     `json:"status"`
+		IncompleteDetails *ResponsesIncompleteDetail `json:"incomplete_details,omitempty"`
+		Error             *struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 		} `json:"error"`
@@ -237,12 +238,18 @@ func dispatchChunk(
 		}
 
 	case "response.completed":
-		handleResponseCompleted(chunk, state, ch, encodingWarnings)
+		handleResponseTerminal(chunk, state, ch, encodingWarnings)
 
 	case "response.failed":
 		handleResponseFailed(chunk, state, ch)
 		return true
-	case "response.cancelled", "response.incomplete":
+	case "response.incomplete":
+		if chunk.Response != nil {
+			handleResponseTerminal(chunk, state, ch, encodingWarnings)
+			return true
+		}
+		fallthrough
+	case "response.cancelled":
 		ch <- aikit.StreamEvent{
 			Type:             aikit.StreamEventFinish,
 			FinishReason:     mapResponsesFinishReason(chunk.Type, false),
@@ -295,7 +302,7 @@ func dispatchChunk(
 	return false
 }
 
-func handleResponseCompleted(
+func handleResponseTerminal(
 	chunk responsesChunk,
 	state *streamState,
 	ch chan<- aikit.StreamEvent,
@@ -346,11 +353,21 @@ func handleResponseCompleted(
 			},
 		}}
 	}
+	rawFinishReason := chunk.Response.Status
+	hasFunctionCall := len(state.callsByItemID) > 0
+	if chunk.Type == "response.incomplete" {
+		rawFinishReason = chunk.Type
+		if details := chunk.Response.IncompleteDetails; details != nil && details.Reason != "" {
+			rawFinishReason = details.Reason
+		}
+		// A pending tool call is not executable when generation was cut short.
+		hasFunctionCall = false
+	}
 	ch <- aikit.StreamEvent{
 		Type:             aikit.StreamEventFinish,
 		MessageID:        state.messageID,
-		FinishReason:     mapResponsesFinishReason(chunk.Response.Status, len(state.callsByItemID) > 0),
-		RawFinishReason:  chunk.Response.Status,
+		FinishReason:     mapResponsesFinishReason(rawFinishReason, hasFunctionCall),
+		RawFinishReason:  rawFinishReason,
 		ProviderMetadata: responsesChunkMetadata(chunk, state),
 		Warnings:         encodingWarnings,
 	}

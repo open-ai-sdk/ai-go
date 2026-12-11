@@ -123,6 +123,57 @@ data: {"type":"response.completed","response":{"id":"resp_1","status":"completed
 	}
 }
 
+func TestOpenAISSE_Incomplete(t *testing.T) {
+	t.Run("output limit retains partial text and usage", func(t *testing.T) {
+		sse := `data: {"type":"response.output_text.delta","item_id":"msg_1","delta":"Partial answer"}
+
+data: {"type":"response.incomplete","response":{"id":"resp_limit","model":"deepseek-flash","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":7,"output_tokens":4,"total_tokens":11,"input_tokens_details":{"cached_tokens":2},"output_tokens_details":{"reasoning_tokens":1}}}}
+
+`
+		events := collectEvents(streamFromString(sse))
+		if len(events) != 3 || events[0].Type != ai.StreamEventTextDelta || events[0].TextDelta != "Partial answer" {
+			t.Fatalf("expected partial text, usage, and finish; got %#v", events)
+		}
+		usage := events[1].Usage
+		if events[1].Type != ai.StreamEventUsage || usage == nil ||
+			usage.InputTokens != 7 || usage.OutputTokens != 4 || usage.TotalTokens != 11 ||
+			usage.InputTokenDetails.CacheReadTokens != 2 || usage.OutputTokenDetails.ReasoningTokens != 1 {
+			t.Fatalf("incorrect terminal usage: %#v", events[1])
+		}
+		finish := events[2]
+		if finish.Type != ai.StreamEventFinish || finish.FinishReason != ai.FinishReasonLength ||
+			finish.RawFinishReason != "max_output_tokens" {
+			t.Fatalf("incorrect terminal reason: %#v", finish)
+		}
+		metadata, ok := finish.ProviderMetadata["openai"].(map[string]any)
+		if !ok || metadata["responseId"] != "resp_limit" {
+			t.Fatalf("missing terminal response identity: %#v", finish.ProviderMetadata)
+		}
+	})
+
+	for _, tc := range []struct {
+		name, details, raw string
+		reason             ai.FinishReason
+	}{
+		{"content_filter", `,"incomplete_details":{"reason":"content_filter"}`, "content_filter", ai.FinishReasonContentFilter},
+		{"missing reason", "", "response.incomplete", ai.FinishReasonUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sse := `data: {"type":"response.output_item.added","item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"read_report"}}
+
+data: {"type":"response.incomplete","response":{"status":"incomplete"` + tc.details + `}}
+
+`
+			events := collectEvents(streamFromString(sse))
+			if len(events) != 2 || events[0].Type != ai.StreamEventToolCallDelta ||
+				events[1].Type != ai.StreamEventFinish || events[1].FinishReason != tc.reason ||
+				events[1].RawFinishReason != tc.raw {
+				t.Fatalf("incomplete response must not invent usage or finish as tool calls: %#v", events)
+			}
+		})
+	}
+}
+
 func TestOpenAISSE_ReasoningDelta(t *testing.T) {
 	sse := `data: {"type":"response.reasoning_summary_text.delta","delta":"thinking..."}
 data: {"type":"response.completed","response":{"id":"resp_2","status":"completed"}}
