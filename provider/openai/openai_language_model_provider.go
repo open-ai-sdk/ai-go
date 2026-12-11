@@ -88,13 +88,16 @@ func (m *LanguageModel) Stream(ctx context.Context, req llm.Request) (<-chan aik
 			reader *transport.SSEReader,
 			events chan<- aikit.StreamEvent,
 		) error {
-			return decodeResponsesSSEStreamWithOptions(
+			return decodeResponsesSSEStreamWithDecodeOptions(
 				ctx,
 				reader,
 				events,
 				requestID,
-				apiReq.emitReasoningEvents,
-				apiReq.allowMissingTerminalEvent,
+				responsesDecodeOptions{
+					emitReasoningEvents:       apiReq.emitReasoningEvents,
+					emitReasoningTextDeltas:   apiReq.emitReasoningTextDeltas,
+					allowMissingTerminalEvent: apiReq.allowMissingTerminalEvent,
+				},
 				warnings...,
 			)
 		},

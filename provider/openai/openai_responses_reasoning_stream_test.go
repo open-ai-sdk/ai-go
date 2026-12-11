@@ -3,6 +3,7 @@ package openai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -253,5 +254,167 @@ func TestResponsesReasoningAddedSnapshotsAndPartSeeds(t *testing.T) {
 	)
 	if len(events) != 2 || events[1].ReasoningSummary != "First\n\nSecond part" {
 		t.Fatalf("added snapshots lost source summaries: %#v", events)
+	}
+}
+
+func reasoningTextStreamEvents(t *testing.T, opts responsesDecodeOptions, chunks ...string) ([]aikit.StreamEvent, error) {
+	t.Helper()
+	var body strings.Builder
+	for _, chunk := range chunks {
+		body.WriteString("data: " + chunk + "\n\n")
+	}
+	ch := make(chan aikit.StreamEvent, 128)
+	err := decodeResponsesSSEStreamWithDecodeOptions(
+		context.Background(),
+		transport.NewSSEReader(strings.NewReader(body.String())),
+		ch,
+		"req_test",
+		opts,
+	)
+	close(ch)
+	var events []aikit.StreamEvent
+	for event := range ch {
+		events = append(events, event)
+	}
+	return events, err
+}
+
+func TestResponsesReasoningTextDeltasOptInAndDeepSeekReplay(t *testing.T) {
+	chunks := []string{
+		`{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"rs_ds","summary":[],"content":[]}}`,
+		`{"type":"response.reasoning_text.delta","output_index":0,"item_id":"rs_ds","content_index":0,"delta":"Step 1. "}`,
+		`{"type":"response.reasoning_text.delta","output_index":0,"item_id":"rs_ds","content_index":0,"delta":"Step 2."}`,
+		`{"type":"response.reasoning_text.done","output_index":0,"item_id":"rs_ds","content_index":0,"text":"Step 1. Step 2."}`,
+		`{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_ds","summary":[],"content":[{"type":"reasoning_text","text":"Step 1. Step 2."}]}}`,
+		`{"type":"response.output_text.delta","delta":"Final answer"}`,
+		`{"type":"response.completed","response":{"id":"resp_ds","status":"completed","output":[{"type":"reasoning","id":"rs_ds","summary":[],"content":[{"type":"reasoning_text","text":"Step 1. Step 2."}]},{"type":"message","id":"msg_1"}]}}`,
+	}
+
+	// Default (EmitReasoningTextDeltas: false) ignores reasoning_text.delta and emits empty summary.
+	defaultEvents, err := reasoningTextStreamEvents(t, responsesDecodeOptions{emitReasoningEvents: true}, chunks...)
+	if err != nil {
+		t.Fatalf("default decode err: %v", err)
+	}
+	for _, ev := range defaultEvents {
+		if ev.Type == aikit.StreamEventReasoningDelta {
+			t.Fatalf("default mode emitted reasoning_text delta: %#v", defaultEvents)
+		}
+	}
+
+	// Opt-in (EmitReasoningEvents + EmitReasoningTextDeltas) emits live deltas, summary, and preserves DeepSeekReasoningParts.
+	events, err := reasoningTextStreamEvents(t, responsesDecodeOptions{
+		emitReasoningEvents:     true,
+		emitReasoningTextDeltas: true,
+	}, chunks...)
+	if err != nil {
+		t.Fatalf("opt-in decode err: %v", err)
+	}
+	if len(events) != 5 {
+		t.Fatalf("expected 5 events, got %d: %#v", len(events), events)
+	}
+	if events[0].Type != aikit.StreamEventReasoningDelta || events[0].TextDelta != "Step 1. " ||
+		events[0].ReasoningID == nil || *events[0].ReasoningID != "rs_ds" {
+		t.Fatalf("delta 0: %#v", events[0])
+	}
+	if events[1].Type != aikit.StreamEventReasoningDelta || events[1].TextDelta != "Step 2." {
+		t.Fatalf("delta 1: %#v", events[1])
+	}
+	if events[2].Type != aikit.StreamEventReasoningSummary || events[2].ReasoningSummary != "Step 1. Step 2." ||
+		events[2].ReasoningID == nil || *events[2].ReasoningID != "rs_ds" {
+		t.Fatalf("summary: %#v", events[2])
+	}
+	if events[3].Type != aikit.StreamEventTextDelta || events[3].TextDelta != "Final answer" {
+		t.Fatalf("text: %#v", events[3])
+	}
+	if events[4].Type != aikit.StreamEventFinish {
+		t.Fatalf("finish: %#v", events[4])
+	}
+	replayParts, err := DeepSeekReasoningParts(events[4])
+	if err != nil {
+		t.Fatalf("DeepSeekReasoningParts err: %v", err)
+	}
+	if len(replayParts) != 1 || replayParts[0].ReasoningText != "Step 1. Step 2." {
+		t.Fatalf("DeepSeekReasoningParts = %#v", replayParts)
+	}
+}
+
+func TestResponsesReasoningTextDeltasMissingTerminalEvent(t *testing.T) {
+	events, err := reasoningTextStreamEvents(t, responsesDecodeOptions{
+		emitReasoningEvents:     true,
+		emitReasoningTextDeltas: true,
+	},
+		`{"type":"response.reasoning_text.delta","output_index":0,"item_id":"rs_eof","content_index":0,"delta":"thinking..."}`,
+	)
+	var missing *aikit.MissingTerminalEventError
+	if !errors.As(err, &missing) {
+		t.Fatalf("expected MissingTerminalEventError, got %v", err)
+	}
+	if len(events) != 1 || events[0].Type != aikit.StreamEventReasoningDelta || events[0].TextDelta != "thinking..." {
+		t.Fatalf("events before EOF: %#v", events)
+	}
+}
+
+func TestResponsesReasoningTextDeltasSummaryRemainsAuthoritative(t *testing.T) {
+	events, err := reasoningTextStreamEvents(t, responsesDecodeOptions{
+		emitReasoningEvents:       true,
+		emitReasoningTextDeltas:   true,
+		allowMissingTerminalEvent: true,
+	},
+		`{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"rs_mix"}}`,
+		`{"type":"response.reasoning_summary_text.delta","output_index":0,"item_id":"rs_mix","summary_index":0,"delta":"OpenAI summary"}`,
+		`{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_mix","summary":[{"type":"summary_text","text":"OpenAI summary"}],"content":[{"type":"reasoning_text","text":"raw thinking"}]}}`,
+	)
+	if err != nil {
+		t.Fatalf("decode err: %v", err)
+	}
+	if len(events) != 2 || events[1].Type != aikit.StreamEventReasoningSummary || events[1].ReasoningSummary != "OpenAI summary" {
+		t.Fatalf("summary_text should remain authoritative: %#v", events)
+	}
+}
+
+func TestResponsesReasoningTextDeltasWireIsolation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var wire map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&wire); err != nil {
+			t.Error(err)
+		}
+		for _, key := range []string{"emitReasoningTextDeltas", "emit_reasoning_text_deltas", "emitReasoningEvents"} {
+			if _, ok := wire[key]; ok {
+				t.Errorf("local stream option leaked to provider wire body: %s", key)
+			}
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(
+			w,
+			"data: {\"type\":\"response.reasoning_text.delta\",\"item_id\":\"rs_1\",\"content_index\":0,\"delta\":\"deep\"}\n\n"+
+				"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[{\"type\":\"reasoning\",\"id\":\"rs_1\",\"content\":[{\"type\":\"reasoning_text\",\"text\":\"deep\"}]}]}}\n\n",
+		)
+	}))
+	defer server.Close()
+
+	model := NewLanguageModel("deepseek-reasoner", Config{BaseURL: server.URL})
+	for _, options := range []any{
+		ProviderOptions{EmitReasoningEvents: true, EmitReasoningTextDeltas: true},
+		map[string]any{"emitReasoningEvents": true, "emitReasoningTextDeltas": true},
+	} {
+		stream, err := model.Stream(
+			context.Background(),
+			llm.Request{ProviderOptions: map[string]any{"openai": options}},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var events []aikit.StreamEvent
+		for event := range stream {
+			if event.Type == aikit.StreamEventError {
+				t.Fatal(event.Error)
+			}
+			events = append(events, event)
+		}
+		if len(events) != 3 || events[0].Type != aikit.StreamEventReasoningDelta || events[0].TextDelta != "deep" ||
+			events[1].Type != aikit.StreamEventReasoningSummary || events[1].ReasoningSummary != "deep" ||
+			events[2].Type != aikit.StreamEventFinish {
+			t.Fatalf("unexpected stream events: %#v", events)
+		}
 	}
 }
