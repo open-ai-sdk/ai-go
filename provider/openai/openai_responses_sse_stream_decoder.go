@@ -119,6 +119,12 @@ func decodeResponsesSSEStreamWithRequestID(
 	return decodeResponsesSSEStreamWithOptions(ctx, reader, ch, requestID, false, false, encodingWarnings...)
 }
 
+type responsesDecodeOptions struct {
+	emitReasoningEvents       bool
+	emitReasoningTextDeltas   bool
+	allowMissingTerminalEvent bool
+}
+
 func decodeResponsesSSEStreamWithOptions(
 	ctx context.Context,
 	reader *transport.SSEReader,
@@ -128,10 +134,31 @@ func decodeResponsesSSEStreamWithOptions(
 	allowMissingTerminalEvent bool,
 	encodingWarnings ...aikit.Warning,
 ) error {
+	return decodeResponsesSSEStreamWithDecodeOptions(
+		ctx,
+		reader,
+		ch,
+		requestID,
+		responsesDecodeOptions{
+			emitReasoningEvents:       emitReasoningEvents,
+			allowMissingTerminalEvent: allowMissingTerminalEvent,
+		},
+		encodingWarnings...,
+	)
+}
+
+func decodeResponsesSSEStreamWithDecodeOptions(
+	ctx context.Context,
+	reader *transport.SSEReader,
+	ch chan<- aikit.StreamEvent,
+	requestID string,
+	opts responsesDecodeOptions,
+	encodingWarnings ...aikit.Warning,
+) error {
 	state := &streamState{callsByItemID: make(map[string]*pendingCall), requestID: requestID}
 	var reasoning *responsesReasoningState
-	if emitReasoningEvents {
-		reasoning = newResponsesReasoningState()
+	if opts.emitReasoningEvents {
+		reasoning = newResponsesReasoningState(opts.emitReasoningTextDeltas)
 	}
 
 	terminal := false
@@ -144,13 +171,13 @@ func decodeResponsesSSEStreamWithOptions(
 
 		data, err := reader.NextData()
 		if errors.Is(err, io.EOF) {
-			return responsesStreamEnd(ctx, terminal, allowMissingTerminalEvent)
+			return responsesStreamEnd(ctx, terminal, opts.allowMissingTerminalEvent)
 		}
 		if err != nil {
 			return fmt.Errorf("openai: read stream: %w", err)
 		}
 		if data == "[DONE]" {
-			return responsesStreamEnd(ctx, terminal, allowMissingTerminalEvent)
+			return responsesStreamEnd(ctx, terminal, opts.allowMissingTerminalEvent)
 		}
 		var chunk responsesChunk
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {

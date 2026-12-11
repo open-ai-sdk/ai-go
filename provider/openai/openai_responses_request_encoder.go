@@ -36,6 +36,7 @@ type responsesRequest struct {
 
 	// Local decoder configuration; never sent to the provider.
 	emitReasoningEvents       bool `json:"-"`
+	emitReasoningTextDeltas   bool `json:"-"`
 	allowMissingTerminalEvent bool `json:"-"`
 }
 
@@ -179,6 +180,7 @@ func encodeRequest(modelID string, req llm.Request, stream bool) (responsesReque
 		Input:                     input,
 		Stream:                    stream,
 		emitReasoningEvents:       opts.EmitReasoningEvents,
+		emitReasoningTextDeltas:   opts.EmitReasoningTextDeltas,
 		allowMissingTerminalEvent: opts.AllowMissingTerminalEvent,
 	}
 	if opts.InstructionsAsTopLevel {

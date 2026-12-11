@@ -79,6 +79,12 @@ type ProviderOptions struct {
 	// This controls local stream normalization, not the request wire body.
 	EmitReasoningEvents bool `json:"emitReasoningEvents"`
 
+	// EmitReasoningTextDeltas decodes response.reasoning_text.delta/done events
+	// (such as DeepSeek Responses live thinking) into StreamEventReasoningDelta
+	// when EmitReasoningEvents is also enabled. Local stream normalization only;
+	// never serialized into the request wire body.
+	EmitReasoningTextDeltas bool `json:"emitReasoningTextDeltas"`
+
 	// DeepSeekReasoningReplay encodes assistant reasoning parts as plain
 	// reasoning_text input for DeepSeek Responses tool continuations. Enable
 	// only for DeepSeek, with reasoning obtained from that provider.
