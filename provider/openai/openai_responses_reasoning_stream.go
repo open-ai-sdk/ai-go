@@ -9,6 +9,41 @@ import (
 	"github.com/open-ai-sdk/ai-go/aikit"
 )
 
+// DeepSeekReasoningParts extracts replayable reasoning from a DeepSeek
+// Responses finish event. The returned parts are private provider state, not
+// display content; replay them only in history sent back to DeepSeek.
+func DeepSeekReasoningParts(event aikit.StreamEvent) ([]aikit.ContentPart, error) {
+	if event.Type != aikit.StreamEventFinish {
+		return nil, nil
+	}
+	metadata, _ := event.ProviderMetadata["openai"].(map[string]any)
+	raw, _ := metadata["rawResponse"].(json.RawMessage)
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var response struct {
+		Output []struct {
+			Type    string                   `json:"type"`
+			Content []responsesReasoningPart `json:"content"`
+		} `json:"output"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return nil, fmt.Errorf("deepseek: decode reasoning replay: %w", err)
+	}
+	var parts []aikit.ContentPart
+	for _, item := range response.Output {
+		if item.Type != "reasoning" {
+			continue
+		}
+		for _, part := range item.Content {
+			if part.Type == "reasoning_text" && part.Text != "" {
+				parts = append(parts, aikit.ReasoningPart(part.Text))
+			}
+		}
+	}
+	return parts, nil
+}
+
 // Reasoning is decoded only when explicitly enabled. In particular, source IDs
 // are pointers: an absent ID is not the same as an explicitly present empty ID.
 type responsesReasoningPart struct {

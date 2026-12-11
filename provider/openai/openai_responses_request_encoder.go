@@ -168,7 +168,7 @@ func encodeRequest(modelID string, req llm.Request, stream bool) (responsesReque
 	if opts.InstructionsAsTopLevel {
 		inputReq.Instructions = ""
 	}
-	input, encWarnings, err := encodeInput(inputReq, opts.PDFDetail, opts.PromptCacheInstructions)
+	input, encWarnings, err := encodeInput(inputReq, opts)
 	if err != nil {
 		return responsesRequest{}, nil, err
 	}
@@ -297,15 +297,14 @@ func unsupportedResponsesSetting(name string) aikit.Warning {
 // encodeInput converts system prompt + messages to Responses API input items.
 func encodeInput(
 	req llm.Request,
-	pdfDetail PDFDetail,
-	promptCacheInstructions bool,
+	opts ProviderOptions,
 ) ([]inputItem, []aikit.Warning, error) {
 	var items []inputItem
 	var warnings []aikit.Warning
 
 	if req.Instructions != "" {
 		instructionPart := inputTextPart{Type: "input_text", Text: req.Instructions}
-		if promptCacheInstructions {
+		if opts.PromptCacheInstructions {
 			instructionPart.PromptCacheBreakpoint = &promptCacheBreakpoint{Mode: PromptCacheModeExplicit}
 		}
 		items = append(items, inputItem{
@@ -315,7 +314,7 @@ func encodeInput(
 	}
 
 	for _, m := range req.Messages {
-		encoded, w, err := encodeMessage(m, pdfDetail)
+		encoded, w, err := encodeMessage(m, opts)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -409,14 +408,14 @@ func validateProviderOptions(req llm.Request, opts ProviderOptions) error {
 	return validatePromptCacheOptions(req, opts)
 }
 
-func encodeMessage(m aikit.Message, pdfDetail string) ([]inputItem, []aikit.Warning, error) {
+func encodeMessage(m aikit.Message, opts ProviderOptions) ([]inputItem, []aikit.Warning, error) {
 	switch m.Role {
 	case aikit.RoleSystem:
 		return encodeSystemMessage(m)
 	case aikit.RoleUser:
-		return encodeUserMessage(m, pdfDetail)
+		return encodeUserMessage(m, opts.PDFDetail)
 	case aikit.RoleAssistant:
-		return encodeAssistantMessage(m)
+		return encodeAssistantMessage(m, opts.DeepSeekReasoningReplay)
 	case aikit.RoleTool:
 		return encodeToolResultMessage(m)
 	default:
@@ -602,7 +601,7 @@ func validatePDFDetail(detail PDFDetail) error {
 	}
 }
 
-func encodeAssistantMessage(m aikit.Message) ([]inputItem, []aikit.Warning, error) {
+func encodeAssistantMessage(m aikit.Message, deepSeekReasoningReplay bool) ([]inputItem, []aikit.Warning, error) {
 	var items []inputItem
 
 	var textParts []inputPart
@@ -610,11 +609,20 @@ func encodeAssistantMessage(m aikit.Message) ([]inputItem, []aikit.Warning, erro
 		switch p.Type {
 		case aikit.ContentPartTypeText:
 			textParts = append(textParts, inputTextPart{Type: "output_text", Text: p.Text})
-		case aikit.ContentPartTypeToolCall:
-			// Flush any accumulated text first.
+		case aikit.ContentPartTypeReasoning, aikit.ContentPartTypeToolCall:
+			reasoning := p.Type == aikit.ContentPartTypeReasoning
+			if reasoning && (!deepSeekReasoningReplay || p.ReasoningText == "") {
+				continue
+			}
 			if len(textParts) > 0 {
 				items = append(items, inputItem{Role: "assistant", Content: textParts})
 				textParts = nil
+			}
+			if reasoning {
+				items = append(items, inputItem{Type: "reasoning", Content: []inputPart{
+					inputTextPart{Type: "reasoning_text", Text: p.ReasoningText},
+				}})
+				continue
 			}
 			items = append(items, inputItem{
 				Type:      "function_call",
