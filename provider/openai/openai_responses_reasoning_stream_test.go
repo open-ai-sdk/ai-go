@@ -257,7 +257,11 @@ func TestResponsesReasoningAddedSnapshotsAndPartSeeds(t *testing.T) {
 	}
 }
 
-func reasoningTextStreamEvents(t *testing.T, opts responsesDecodeOptions, chunks ...string) ([]aikit.StreamEvent, error) {
+func reasoningTextStreamEvents(
+	t *testing.T,
+	opts responsesDecodeOptions,
+	chunks ...string,
+) ([]aikit.StreamEvent, error) {
 	t.Helper()
 	var body strings.Builder
 	for _, chunk := range chunks {
@@ -301,7 +305,7 @@ func TestResponsesReasoningTextDeltasOptInAndDeepSeekReplay(t *testing.T) {
 		}
 	}
 
-	// Opt-in (EmitReasoningEvents + EmitReasoningTextDeltas) emits live deltas, summary, and preserves DeepSeekReasoningParts.
+	// Opt-in emits live deltas, terminal summary, and preserves DeepSeekReasoningParts.
 	events, err := reasoningTextStreamEvents(t, responsesDecodeOptions{
 		emitReasoningEvents:     true,
 		emitReasoningTextDeltas: true,
@@ -367,7 +371,8 @@ func TestResponsesReasoningTextDeltasSummaryRemainsAuthoritative(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode err: %v", err)
 	}
-	if len(events) != 2 || events[1].Type != aikit.StreamEventReasoningSummary || events[1].ReasoningSummary != "OpenAI summary" {
+	if len(events) != 2 || events[1].Type != aikit.StreamEventReasoningSummary ||
+		events[1].ReasoningSummary != "OpenAI summary" {
 		t.Fatalf("summary_text should remain authoritative: %#v", events)
 	}
 }
