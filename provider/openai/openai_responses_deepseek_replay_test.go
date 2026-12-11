@@ -35,16 +35,24 @@ func TestDeepSeekResponsesToolContinuation(t *testing.T) {
 		items := request.Input
 		if len(items) == 1 && items[0].Role == "user" {
 			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = io.WriteString(w,
-				"data: {\"type\":\"response.reasoning_text.delta\",\"item_id\":\"rs_1\",\"delta\":\"private replay text\"}\n\n"+
-					"data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"read_report\",\"arguments\":\"{}\"}}\n\n"+
-					"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[{\"type\":\"reasoning\",\"id\":\"rs_1\",\"content\":[{\"type\":\"reasoning_text\",\"text\":\""+reasoning+"\"}],\"summary\":[{\"type\":\"summary_text\",\"text\":\"not replayable\"}]}]}}\n\n")
+			_, _ = io.WriteString(
+				w,
+				`data: {"type":"response.reasoning_text.delta","item_id":"rs_1","delta":"private replay text"}`+"\n\n"+
+					`data: {"type":"response.output_item.added","item":{"type":"function_call","id":"fc_1",`+
+					`"call_id":"call_1","name":"read_report","arguments":"{}"}}`+"\n\n"+
+					`data: {"type":"response.completed","response":{"id":"resp_1","status":"completed",`+
+					`"output":[{"type":"reasoning","id":"rs_1","content":[{"type":"reasoning_text","text":"`+
+					reasoning+`"}],"summary":[{"type":"summary_text","text":"not replayable"}]}]}}`+"\n\n",
+			)
 			return
 		}
 		if len(items) == 3 && items[1].Type == "function_call" && items[2].Type == "function_call_output" {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
-			_, _ = io.WriteString(w, `{"error":{"type":"invalid_request_error","message":"reasoning_text must be passed back"}}`)
+			_, _ = io.WriteString(
+				w,
+				`{"error":{"type":"invalid_request_error","message":"reasoning_text must be passed back"}}`,
+			)
 			return
 		}
 		if len(items) != 4 || items[1].Type != "reasoning" || len(items[1].Content) != 1 ||
@@ -56,8 +64,11 @@ func TestDeepSeekResponsesToolContinuation(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Report read.\"}\n\n"+
-			"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+		_, _ = io.WriteString(
+			w,
+			`data: {"type":"response.output_text.delta","delta":"Report read."}`+"\n\n"+
+				`data: {"type":"response.completed","response":{"status":"completed"}}`+"\n\n",
+		)
 	}))
 	defer server.Close()
 
@@ -73,7 +84,8 @@ func TestDeepSeekResponsesToolContinuation(t *testing.T) {
 		if event.Error != nil {
 			t.Fatal(event.Error)
 		}
-		if strings.Contains(event.TextDelta, "private replay text") || strings.Contains(event.ReasoningSummary, "private replay text") {
+		if strings.Contains(event.TextDelta, "private replay text") ||
+			strings.Contains(event.ReasoningSummary, "private replay text") {
 			t.Fatal("private replay state leaked into display events")
 		}
 		if event.Type == aikit.StreamEventToolCallDelta {
@@ -90,10 +102,16 @@ func TestDeepSeekResponsesToolContinuation(t *testing.T) {
 		t.Fatal("provider finish did not preserve exact replay text and tool call")
 	}
 	request.Messages = append(request.Messages,
-		aikit.Message{Role: aikit.RoleAssistant, Content: append(parts, aikit.ToolCallPart(callID, "read_report", json.RawMessage(`{}`)))},
-		aikit.Message{Role: aikit.RoleTool, Content: []aikit.ContentPart{aikit.ToolResultPart(callID, "read_report", "fixture report")}},
+		aikit.Message{
+			Role:    aikit.RoleAssistant,
+			Content: append(parts, aikit.ToolCallPart(callID, "read_report", json.RawMessage(`{}`))),
+		},
+		aikit.Message{
+			Role:    aikit.RoleTool,
+			Content: []aikit.ContentPart{aikit.ToolResultPart(callID, "read_report", "fixture report")},
+		},
 	)
-	stream, err = model.Stream(t.Context(), request)
+	_, err = model.Stream(t.Context(), request)
 	var apiErr *aikit.APIError
 	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusBadRequest {
 		t.Fatalf("default must omit replay text: %v", err)

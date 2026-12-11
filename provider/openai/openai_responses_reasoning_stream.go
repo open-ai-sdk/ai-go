@@ -16,9 +16,12 @@ func DeepSeekReasoningParts(event aikit.StreamEvent) ([]aikit.ContentPart, error
 	if event.Type != aikit.StreamEventFinish {
 		return nil, nil
 	}
-	metadata, _ := event.ProviderMetadata["openai"].(map[string]any)
-	raw, _ := metadata["rawResponse"].(json.RawMessage)
-	if len(raw) == 0 {
+	metadata, ok := event.ProviderMetadata["openai"].(map[string]any)
+	if !ok {
+		return nil, nil
+	}
+	raw, ok := metadata["rawResponse"].(json.RawMessage)
+	if !ok || len(raw) == 0 {
 		return nil, nil
 	}
 	var response struct {
