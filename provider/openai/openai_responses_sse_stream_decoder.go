@@ -237,18 +237,13 @@ func dispatchChunk(
 			state.model = chunk.Response.Model
 		}
 
-	case "response.completed":
+	case "response.completed", "response.incomplete":
 		handleResponseTerminal(chunk, state, ch, encodingWarnings)
+		return chunk.Type == "response.incomplete"
 
 	case "response.failed":
 		handleResponseFailed(chunk, state, ch)
 		return true
-	case "response.incomplete":
-		if chunk.Response != nil {
-			handleResponseTerminal(chunk, state, ch, encodingWarnings)
-			return true
-		}
-		fallthrough
 	case "response.cancelled":
 		ch <- aikit.StreamEvent{
 			Type:             aikit.StreamEventFinish,
@@ -309,6 +304,14 @@ func handleResponseTerminal(
 	encodingWarnings []aikit.Warning,
 ) {
 	if chunk.Response == nil {
+		if chunk.Type == "response.incomplete" {
+			ch <- aikit.StreamEvent{
+				Type:             aikit.StreamEventFinish,
+				FinishReason:     aikit.FinishReasonUnknown,
+				RawFinishReason:  chunk.Type,
+				ProviderMetadata: responsesChunkMetadata(chunk, state),
+			}
+		}
 		return
 	}
 	if chunk.Response.ID != "" {
