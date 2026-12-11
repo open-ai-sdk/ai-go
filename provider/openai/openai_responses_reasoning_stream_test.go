@@ -306,10 +306,11 @@ func TestResponsesReasoningTextDeltasOptInAndDeepSeekReplay(t *testing.T) {
 	}
 
 	// Opt-in emits live deltas, terminal summary, and preserves DeepSeekReasoningParts.
-	events, err := reasoningTextStreamEvents(t, responsesDecodeOptions{
+	optIn := responsesDecodeOptions{
 		emitReasoningEvents:     true,
 		emitReasoningTextDeltas: true,
-	}, chunks...)
+	}
+	events, err := reasoningTextStreamEvents(t, optIn, chunks...)
 	if err != nil {
 		t.Fatalf("opt-in decode err: %v", err)
 	}
@@ -343,12 +344,14 @@ func TestResponsesReasoningTextDeltasOptInAndDeepSeekReplay(t *testing.T) {
 }
 
 func TestResponsesReasoningTextDeltasMissingTerminalEvent(t *testing.T) {
-	events, err := reasoningTextStreamEvents(t, responsesDecodeOptions{
+	opts := responsesDecodeOptions{
 		emitReasoningEvents:     true,
 		emitReasoningTextDeltas: true,
-	},
+	}
+	chunks := []string{
 		`{"type":"response.reasoning_text.delta","output_index":0,"item_id":"rs_eof","content_index":0,"delta":"thinking..."}`,
-	)
+	}
+	events, err := reasoningTextStreamEvents(t, opts, chunks...)
 	var missing *aikit.MissingTerminalEventError
 	if !errors.As(err, &missing) {
 		t.Fatalf("expected MissingTerminalEventError, got %v", err)
@@ -359,15 +362,17 @@ func TestResponsesReasoningTextDeltasMissingTerminalEvent(t *testing.T) {
 }
 
 func TestResponsesReasoningTextDeltasSummaryRemainsAuthoritative(t *testing.T) {
-	events, err := reasoningTextStreamEvents(t, responsesDecodeOptions{
+	opts := responsesDecodeOptions{
 		emitReasoningEvents:       true,
 		emitReasoningTextDeltas:   true,
 		allowMissingTerminalEvent: true,
-	},
+	}
+	chunks := []string{
 		`{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"rs_mix"}}`,
 		`{"type":"response.reasoning_summary_text.delta","output_index":0,"item_id":"rs_mix","summary_index":0,"delta":"OpenAI summary"}`,
 		`{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_mix","summary":[{"type":"summary_text","text":"OpenAI summary"}],"content":[{"type":"reasoning_text","text":"raw thinking"}]}}`,
-	)
+	}
+	events, err := reasoningTextStreamEvents(t, opts, chunks...)
 	if err != nil {
 		t.Fatalf("decode err: %v", err)
 	}
